@@ -1,0 +1,16 @@
+.venv/
+.env
+__pycache__/
+.ruff_cache/
+.DS_Store
+upstream/
+supplement
+company_tickers_exchange.json
+*.parquet
+*.zip
+subset/
+book/.quarto/
+book/_book/
+book/_*.md
+book/data/
+results/

@@ -1,0 +1,99 @@
+# `dera_pq` with full ZIP downloads
+
+Keeping the SEC files is useful if the next question might require
+different tables or different sample restrictions. A shared cache also
+lets the R and Python packages work from the same revision.
+
+## Download once
+
+The two files below come from the SEC's
+[financial statements](https://www.sec.gov/data-research/sec-markets-data/financial-statement-data-sets)
+and [financial statements and notes](https://www.sec.gov/data-research/sec-markets-data/financial-statement-notes-data-sets)
+collections.
+
+```python
+import dera_pq as dp
+
+dp.download_dera_file("2024q1.zip")
+dp.download_dera_file("2024q1_notes.zip")
+```
+
+The downloader asks for each revision with `HEAD` and retrieves missing
+or revised archives with `GET`. It checks all ZIP members in Python.
+Both this method and Tidy Finance download exactly 743,780,388 bytes
+when the cache is empty.
+
+## Read a table
+
+The public Python interface returns a Polars LazyFrame inside a `with`
+block. This example runs against the local ZIP when the book is rendered.
+
+```python
+import polars as pl
+
+with dp.scan_dera_zip("2024q1.zip", table="sub", streaming=True) as sub:
+    filings = (
+        sub.filter(pl.col("form") == "10-K")
+        .select("adsh", "cik", "filed")
+        .collect(engine="streaming")
+    )
+```
+
+{{< include _filings.md >}}
+
+The blog's selection rules reduce that set to 3,940 firm-years.
+For the full quarterly calculation run `uv run --locked python prepare.py --sample --streaming`.
+The reader processes the numeric notes once, keeping the union of the
+facts and cover-page items needed by the two calculations. The Tidy
+Finance program still performs the accounting calculations and writes
+the final Parquet file.
+
+## Filter before converting amounts
+
+Filtering by tag leaves 275,727 of the 9,101,360 rows in `num_notes`.
+Only those amounts need converting. Joining on the accession number
+(`adsh`) then selects the 10-K filings and supplies the reporting date.
+The same join serves both the accounting and cover-page calculations.
+
+The reader decompresses every record. Within each block, Arrow parses
+the requested columns of `num` and `num_notes` in parallel. Polars can
+then filter on columns such as `tag` and `qtrs` before converting dates
+and amounts. The [individual table reader](individual-tables.qmd) uses
+the same code.
+
+In [paired trials](data/streaming_filter_timings.csv) using the same query
+on local ZIPs with validation on, the new reader reduced median time
+from 6.24 to 5.04 seconds. We ran each version four times and alternated
+which ran first.
+
+We also tried checking each accession number against a list of 10-Ks
+before the join. That cut the number of `num_notes` amounts to convert
+to 201,164, but we still needed the join for reporting dates. The extra
+lookups took longer in three of four pairs, so we left them out of
+[the quarterly comparison](tidy-finance.qmd#why-the-first-run-takes-longer).
+
+## What stays on disk
+
+{{< include _disk-download.md >}}
+
+The decompressed records pass straight to Polars in batches. The reader
+can decompress one block while parsing the previous one. The two ZIPs
+account for nearly all the retained space.
+
+## Validation {#validation}
+
+The streaming reader checks that physical lines and parsed rows agree,
+checks numeric notes for unmatched opening quotes and verifies each
+batch's column names and types. With the same previously checked ZIPs
+you can use `streaming=True, validate=False` to skip these three checks.
+The ZIP member names, column headers and basic parsing checks remain in
+force. A short `head()` is insufficient to validate a whole table.
+
+Tidy Finance treats quotes literally and truncates fields beyond the
+expected width. This handles some irregular rows differently. For
+example, the original 2014 Q1 notes have one unmatched opening quote in
+a numeric footnote and six text records with extra tabs. None of those
+records carry a tag the blog selects. All 54,258 selected numeric facts
+matched the results from the repair-capable local reader.
+The [full sample](full-sample.qmd#quotes) shows how a quote in an
+unused field can affect later observations.

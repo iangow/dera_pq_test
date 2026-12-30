@@ -1,0 +1,68 @@
+# `dera_pq` with individual table downloads
+
+Suppose we want one answer and have little free disk space. The SEC
+serves ZIPs, but a client can ask for the compressed bytes corresponding
+to a single table. The replication now uses the Python package’s
+`scan_dera_sec()`. With `SEC_USER_AGENT` set, the following query reads
+only the directory and the filing records.
+
+```python
+import dera_pq as dp
+import polars as pl
+
+with dp.scan_dera_sec("2024q1.zip", table="sub") as sub:
+    filings = sub.filter(pl.col("form") == "10-K").collect()
+```
+
+For this comparison we always request the members. With `cache=True`
+the reader can use a matching local ZIP after checking its size and the
+live directory. Use `scan_dera_zip()` to work entirely offline.
+
+## How the request works
+
+A [byte range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2)
+is a header on an HTTP `GET` request. The first request reads the end of a
+ZIP, where the directory lists each member and its location. The client
+then requests each selected member, checks the returned range and
+revision, and decompresses the response as it arrives. Each complete
+member is checked against its ZIP checksum.
+
+In a live test, the SEC returned `206 Partial Content` for both requests
+needed to read `sub.txt` from the statement ZIP. The directory and member
+together took 533,727 bytes. All 6,028 rows and 36 columns matched the
+local copy.
+
+## Which tables travel over the network?
+
+The replication needs all four statement tables and three notes tables.
+The ZIP directories supply these sizes at render time.
+
+{{< include _members.md >}}
+
+Two directory requests plus seven member requests transferred 562.6 MiB,
+a saving of 20.7%. The client still reads all the compressed bytes of
+each selected member. Choosing a handful of columns in Polars can reduce
+parsing and memory use, but the SEC server does not apply that selection.
+
+## What stays on disk
+
+{{< include _disk-ranges.md >}}
+
+Only the final output remains. The two streaming methods use similar
+amounts of RAM because both run the same joins and accounting calculations.
+The main saving here is disk space. The trade-off is that a second run
+must transfer the tables again, and we cannot verify the contents of ZIP
+members we never requested.
+
+## Repeat the local experiment
+
+From the project root, the same command compares all three approaches.
+To include the three streaming checks during the timed runs, use
+
+```sh
+uv run --locked python http_benchmark.py --validate
+```
+
+The local server makes it possible to repeat this experiment without
+repeatedly requesting the same data from the SEC. Its response time
+is different from what a remote user will experience.

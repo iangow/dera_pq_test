@@ -1,0 +1,10 @@
+trial,method,seconds,peak_mib
+1,zip,5.705,2407.4
+1,parquet,1.943,1453.6
+1,cached,1.122,508.1
+2,parquet,2.182,1399.2
+2,cached,1.166,509.9
+2,zip,6.947,2108.2
+3,cached,0.962,515.2
+3,zip,5.751,2427.9
+3,parquet,2.05,1463.2

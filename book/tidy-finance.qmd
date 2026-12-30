@@ -1,0 +1,56 @@
+# Tidy Finance
+
+The [original program](https://github.com/tidy-finance/blog/blob/d7711cd5c6bd26b787efc0cd2906e1651969cda4/posts/sec-financial-statements/prepare_sec_financials.py)
+uses two kinds of cache. One keeps each SEC ZIP. The other keeps just
+the rows and columns needed for this particular analysis.
+
+## What the first run does
+
+1. The [download script](https://github.com/tidy-finance/blog/blob/d7711cd5c6bd26b787efc0cd2906e1651969cda4/posts/sec-financial-statements/download_sec_files.sh)
+   fetches both ZIPs with `curl`. It tests each archive with `unzip -tq`
+   before promoting the partial file and waits a second between downloads.
+2. The Python program extracts selected members into temporary directories.
+   Polars scans the tab-separated files, keeps the relevant filings and
+   facts, and writes six smaller Parquet files.
+3. The program reads those six files, selects firm-years, calculates the
+   accounting items and writes one final file.
+
+The six files contain filings, statement facts, presentation lines, tags,
+note facts and cover-page items. They make subsequent runs of the same
+analysis inexpensive. A different analysis may need rows that the program
+discarded.
+
+## Where the space goes
+
+{{< include _disk-tidy.md >}}
+
+The peak occurs while reading cover pages. The numeric notes file,
+`num.tsv`, and the text notes file, `txt.tsv`, occupy **2,588 MiB**
+together. The program has already used `num.tsv` to collect accounting
+facts. It extracts it again to find shares outstanding and lease information.
+
+The temporary files disappear after use. Looking at the directory only
+after the program exits would miss most of the space needed to run it.
+
+## Why the first run takes longer
+
+A separate download test attributed a median 20.4 seconds to the system
+`unzip` integrity test for the two local ZIPs. This is a measurement on
+this Mac. A different `unzip` implementation can change the comparison.
+
+When both archives are already on disk, the relevant comparison starts
+at extraction and ends at the final write. Each run below starts with an
+empty filtered cache.
+
+{{< include _local.md >}}
+
+These [six trials](data/zip_to_final_timings.csv) used every ordering of
+the three methods. Peak RAM is the median of the peak resident memory
+reported by the operating system for each run. All 18 outputs matched
+exactly.
+
+The [streaming reader](full-zips.qmd#filter-before-converting-amounts)
+with validation on finished ahead of Tidy Finance in five of six trials.
+Its median advantage was small relative to the variation between runs.
+We measured the transfer and analysis separately, so adding the medians
+can give a different result from timing the complete process.

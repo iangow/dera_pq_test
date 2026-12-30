@@ -1,0 +1,71 @@
+# The comparison {.unnumbered}
+
+How much time, RAM and disk space does it take to build a panel of annual
+financial statements? We reproduce Christoph Scheuch’s [Tidy Finance example](https://github.com/tidy-finance/blog/blob/d7711cd5c6bd26b787efc0cd2906e1651969cda4/posts/sec-financial-statements/index.qmd)
+using the same accounting code with three different ways to read SEC data.
+
+Each run starts with an empty client cache and ends with the same
+**3,940 firm-years and 46 columns**. We start with filings submitted in
+**2024 Q1** and then [extend the comparison to the full sample](full-sample.qmd).
+
+{{< include _comparison.md >}}
+
+::: {.figure-note}
+Medians from three trials per method on one Mac. Each row has its own scale.
+The server ran locally. The last two columns use `dera_pq`.
+:::
+
+The biggest difference is what has to fit on disk while the calculation
+runs. [Tidy Finance](tidy-finance.qmd) extracts large text files and
+deletes them after use. [Full ZIPs](full-zips.qmd) keep the source archives
+for future work. [Individual tables](individual-tables.qmd) leave only the
+answer and require another transfer for a fresh calculation.
+
+## What counts
+
+- **Elapsed time** runs from the first download through the final Parquet
+  write. A local server sends the original SEC bytes, so these timings
+  exclude internet latency. Both downloaders retain their pacing and
+  ZIP integrity checks.
+- **Peak RAM** is the largest observed sum of resident memory across the
+  client and its descendants. Shared pages can count more than once.
+- **Peak disk** is the largest combined size of files present at one
+  time. **Retained** includes everything left when the client exits,
+  before benchmark cleanup. Both measures include temporary directories,
+  caches and output. The original files on the server, pre-existing ticker
+  list and manual adjustments are outside the measurement.
+- **Transferred** counts HTTP response bodies. One MiB is 1,048,576 bytes.
+
+We timed three runs, then repeated them to measure RAM and disk about
+every 20 milliseconds. Brief peaks may fall between samples. The disk
+tables use file lengths. The raw observations also include allocated
+blocks. Each process used four Polars threads. Arrow had a separate pool
+limited to four threads for parallel numeric parsing. Each method ran
+once in each position. The operating system's file cache stayed in place.
+
+Before timing we ran the `dera_pq` queries with validation on. We then
+skipped three [streaming checks](full-zips.qmd#validation) in both timed
+variants. All timed and profiled outputs matched the fresh Tidy Finance
+reference by CIK and fiscal year, including data types and values.
+
+## Reproduce the comparison
+
+The book is a client of the adjacent `dera_pq/python` checkout.
+From `dera_pq_test`, use `uv sync --locked` and set `RAW_DATA_DIR` to the
+shared ZIP cache in `.env`. The initial `fetch.py --benchmark` command uses
+`SEC_USER_AGENT` to obtain any missing inputs. The benchmark commands
+then use the local server. On a new checkout, run `book/readings.py` once
+to create the initial tables before Quarto indexes the chapters.
+
+```sh
+uv run --locked python fetch.py --benchmark
+uv run --locked python book/readings.py
+export OMP_NUM_THREADS=4
+uv run --locked python http_benchmark.py
+uv run --no-sync --with psutil==7.2.2 python profile_http.py
+quarto render book
+```
+
+Download the [timings](data/http_timings.csv) or the
+[resource measurements](data/resources.csv). Rendering reads these results
+and checks the local 2024 Q1 source revisions. It does not rerun the benchmarks.

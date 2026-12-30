@@ -1,0 +1,11 @@
+[project]
+name = "dera-pq-test"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["dera-pq", "polars==2.2.0", "httpx>=0.28", "pyarrow>=20"]
+
+[tool.uv.sources]
+dera-pq = { path = "../dera_pq/python", editable = true }
+
+[tool.ruff]
+line-length = 79

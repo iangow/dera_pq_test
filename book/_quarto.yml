@@ -1,0 +1,39 @@
+project:
+  type: book
+  pre-render:
+    - uv run --project .. --no-sync python readings.py
+  resources:
+    - data/*.csv
+
+book:
+  title: "From SEC filings to financial statements"
+  subtitle: "Three ways to build the Tidy Finance sample"
+  chapters:
+    - index.qmd
+    - tidy-finance.qmd
+    - full-zips.qmd
+    - individual-tables.qmd
+    - full-sample.qmd
+  search: true
+  page-navigation: true
+  sidebar:
+    style: docked
+  page-footer:
+    left: "Financial statements and notes"
+    right: "SEC DERA"
+
+format:
+  html:
+    theme:
+      light: cosmo
+      dark: darkly
+    css: book.css
+    toc: true
+    toc-depth: 2
+    code-copy: true
+    code-overflow: wrap
+    link-external-newwindow: true
+    grid:
+      sidebar-width: 275px
+      body-width: 790px
+      margin-width: 210px
