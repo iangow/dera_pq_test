@@ -7,68 +7,79 @@ three notes tables per period, or **451 tables from 130 archives**.
 
 ## Results
 
-The full-sample measurements predate the changes to parallel parsing
-and the order of type conversions in the 2024 Q1 comparison.
-
-The live individual-table reader and Tidy Finance produced **identical
-values in all 46 columns for 90,130 firm-years**. The comparison includes
-data types and missing values after sorting by CIK and fiscal year.
+We ran the individual-table reader twice, first against a local HTTP
+server and then against the SEC. Both supplied the same 451 tables.
+**All 46 columns matched Tidy Finance for all 90,130 firm-years**,
+including data types and missing values after sorting by CIK and fiscal
+year. The final Parquet files were also identical byte for byte.
 The sample covers 13,735 companies and fiscal years 2011–2025.
-A separate `cmp` check showed that the two final Parquet files were
-also byte-for-byte identical in these runs.
 
-The original live run used less disk and more memory. It used one group for the full sample. See [the memory comparison](#memory) for the revised approach. It kept selected
-facts in memory across periods, while Tidy Finance wrote a filtered
-cache and read it back during the calculation.
+The table compares the **live SEC run** with the original Tidy Finance
+benchmark. We timed the individual-table reader from process launch
+through the final Parquet write and shutdown. For Tidy Finance we measured
+extraction and analysis from cached ZIPs and [estimated the initial download and
+verification](#estimate). Both used the same SEC revisions, ticker list,
+accounting code and 33 manual adjustments on the same Mac with four
+Polars threads. The individual-table reader processed companies in
+[three groups](#memory) on 30 December 2026.
 
 {{< include _results.md >}}
 
-These are single runs on the same Mac with four Polars threads. We
-measured the entire individual-table run against the live SEC server.
-For Tidy Finance, we measured extraction through the final write and
-[estimated the initial download](#estimate). Both runs used the same
-SEC revisions, ticker list, accounting code and 33 manual adjustments.
-
-Download the [process measurements](data/full_timings.csv) and the
-[individual-table log](data/individual_downloads.csv). Each log entry
-covers one ZIP directory and its selected members. `elapsed` includes
-parsing and filtering. `read_seconds_sum` adds time spent setting up and
-reading the HTTP responses, including pacing. Concurrent reads overlap.
+Download the [individual-table measurements](data/individual_timings.csv),
+[transfer logs](data/individual_transfers.csv) or
+[original comparison](data/full_timings.csv). In the new files, `ranges`
+identifies the live SEC run and `replay` identifies the local server.
+The logs record each ZIP directory and its selected members. The
+`elapsed` column includes parsing and filtering. The `read_seconds_sum`
+column adds time spent setting up and reading HTTP responses, including
+pacing. Concurrent reads overlap.
 
 ## Where did RAM peak? {#memory}
 
-The largest peak came **after the last ZIP**. In the original live run,
-peak resident memory reached 4.88 GiB in the first minute, while we were
-still reading statements. It stayed there through minute ten. The peak
-rose to 6.99 GiB in the last eight seconds, during the calculation and
-final write. The original checkpoints cannot identify a single ZIP
-responsible for the early peak.
+Both individual-table runs reached their highest RAM use **after the final ZIP**.
+The live run peaked at 3.00 GiB and the replay at 3.16 GiB. The local
+replay served the same compressed bytes over HTTP from this Mac.
+It excludes internet latency and retains the reader’s request pacing.
 
-A small test on 2024 Q1 shows one reason memory can grow. Polars can
-keep a string as a reference into a larger block. The selected cover-page
-data occupied an estimated 1.3 MiB, yet the strings still referenced
-399 MiB of buffers. Those buffers can be shared, so their sizes cannot
-simply be added to predict resident memory.
+{{< include _peaks.md >}}
 
-We now encode the selected rows as compressed Parquet in memory and
-process three groups of companies in turn. Each company’s history stays
-together. Each ZIP member is read once. We apply the 33 manual entries
-after combining the groups because the Tidy Finance code recalculates
-a working-capital residual for all firms when any entry is present.
+Time includes processing as well as transfer. The statements interval
+starts at process launch. The final interval starts when the reader
+finishes the last notes ZIP and includes the final Parquet write.
+
+The original live run kept all companies in one group. Peak RAM reached
+4.88 GiB during the first minute and rose to 6.99 GiB during the final
+calculation and write. Polars can keep a short string as a reference
+into a much larger block. In a 2024 Q1 test, the selected cover-page
+data occupied an estimated 1.3 MiB, yet the strings referenced 399 MiB of
+buffers. These buffers can be shared.
+
+The current client stores selected rows as compressed Parquet in memory
+and processes three groups of companies in turn. Each company’s history
+stays together and each ZIP member is read once. We apply the 33 manual
+entries after combining the groups because the Tidy Finance code
+recalculates a working-capital residual for all firms when any entry
+is present.
+
+All three local replays used three groups. Each row below is a single
+run. CPU time counts work across threads. We did not record it in the
+earlier runs.
 
 {{< include _memory.md >}}
 
-The local server supplied the original bytes from all 130 ZIPs.
-Both replays produced the same final file as Tidy Finance, byte for byte.
-Both used less than the 4.62 GiB measured for Tidy Finance. The two
-replays show how much peak memory can vary. They do not measure SEC
-download speed or isolate the effect of moving code into the package.
+The chart uses the same scale for both new runs. Each interval ends when
+the reader finishes a ZIP, so its peak can include previously retained
+data and work between ZIPs. Equal bar widths represent intervals of
+different lengths. The last bar covers the accounting calculations
+and final write.
 
-The chart shows the second replay. Each interval ends when the reader
-finishes a ZIP, so its peak can include previously retained data and
-work between ZIPs. Bars have equal widths regardless of elapsed time.
-Download [the interval peaks](data/memory_by_source.csv) or
-[the two replay measurements](data/replay_timings.csv).
+The [interval peaks](data/individual_memory.csv) cover both runs.
+We also kept the [original live log](data/individual_downloads.csv),
+[earlier replays](data/replay_timings.csv) and
+[earlier package memory profile](data/memory_by_source.csv).
+The two live runs used different grouping and parsing strategies, and
+network conditions can vary. Their timing difference cannot isolate
+the effect of Rust.
 
 ## Do stray quotes affect the result? {#quotes}
 
@@ -84,12 +95,11 @@ record-count check stopped the run. All 26 records with tags of interest
 in the affected block still had the same accession, tag and value.
 
 The revised reader protects the opening quote before parsing that block.
-All 6,419 accession and tag pairs then agree with Tidy Finance. The table
-above covers the complete rerun. It excludes the interrupted attempt.
+All 6,419 accession and tag pairs then agree with Tidy Finance. The reported
+times exclude the interrupted attempt.
 
-The local ZIP and direct SEC readers now share the repair step when
-streaming. Turning off validation leaves the repairs and CSV parser
-in place.
+The local ZIP and direct SEC readers share the same repairs and
+[streaming checks](full-zips.qmd#validation).
 
 For this quarter we checked the local ZIP reader, the individual-table
 reader and the existing Parquet files against Tidy Finance. All 58,973
@@ -209,7 +219,12 @@ assumes no retries and excludes the shared ticker file.
 
 From `dera_pq_test`, set `ZIP_ROOT` to the parent of the `dera` and
 `dera_notes` directories containing the 130 ZIPs and their revision files.
-Use a fresh output folder for each run.
+Use a fresh output folder for each run. The recorded individual-table runs
+used the adjacent `dera_pq` checkout at `20f3a72`. Follow the
+[build instructions](index.qmd#reproduce-the-comparison) and confirm
+that `uv run --locked dera-pq doctor --json` reports `rust` for
+`field_counter`. The benchmark uses four Polars threads. Run
+`export OMP_NUM_THREADS=4` before starting the benchmarks.
 
 ::: {.callout-note collapse="true"}
 ## Fill a separate ZIP cache
@@ -254,21 +269,21 @@ uv run --no-sync --with psutil==7.2.2 python full_sample.py \
 
 ### Build the data from individual tables
 
-The next command uses `SEC_USER_AGENT` and transfers many gigabytes
+The next command uses `SEC_USER_AGENT` and transfers about 26.5 GB
 directly from the SEC. Rendering this book reads the saved observations
 and leaves the full data untouched.
 
 ```sh
 uv run --no-sync --with psutil==7.2.2 python full_sample.py \
-    --live --batches 1 --out results/individual \
+    --live --batches 3 --out results/individual \
     --reference results/tidy/client/financial_statements.parquet
 ```
 
 The client calls `dp.scan_dera_sec()` to verify each revision
 against `sources.csv` and requests that revision for every member.
-The reader decompresses complete lines in memory, protects stray opening
-quotes and folds unexpected tabs back into the final text field,
-then passes the batch to the package reader with validation enabled.
+The reader checks every block, parses regular records with
+Polars and retries ambiguous blocks with Arrow. It requests the selected
+members directly even if the full ZIP is cached locally.
 
 Both methods write `client/financial_statements.parquet` in their
 respective output directories. The checks cover firm-year and
@@ -282,19 +297,19 @@ cmp results/tidy/client/financial_statements.parquet \
     results/individual/client/financial_statements.parquet
 ```
 
-### Replay the lower-memory version
+### Replay the same requests locally
 
-The live command above specifies one group to reproduce the original run.
-Omit `--batches 1` to use the three-group default. To measure the same
-reader without contacting the SEC, serve the ZIP cache over loopback.
+To measure the individual-table reader without contacting the SEC,
+serve the ZIP cache over loopback. Both runs use the three-group default.
 
 ```sh
 uv run --no-sync --with psutil==7.2.2 python full_sample.py \
-    --replay "$ZIP_ROOT" --out results/replay \
+    --replay "$ZIP_ROOT" --batches 3 --out results/replay \
     --reference results/tidy/client/financial_statements.parquet
 ```
 
-The output directory includes `profile.csv` with the sampled RAM and
+Each output directory includes `measurements.csv` with the process
+totals, `profile.csv` with the sampled RAM and
 disk usage, `memory_by_source.csv` with the peaks in the chart, and
 `individual_downloads.csv` with transfer times and ZIP completion times.
 

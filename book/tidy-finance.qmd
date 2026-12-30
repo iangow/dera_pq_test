@@ -44,13 +44,45 @@ empty filtered cache.
 
 {{< include _local.md >}}
 
-These [six trials](data/zip_to_final_timings.csv) used every ordering of
-the three methods. Peak RAM is the median of the peak resident memory
-reported by the operating system for each run. All 18 outputs matched
-exactly.
+We [ran six pairs](data/zip_to_final_timings.csv), alternating which
+method went first. The table shows medians and the range of wall times.
+All 12 outputs matched exactly. Peak RAM is the largest resident memory
+reported by the operating system for each run.
 
-The [streaming reader](full-zips.qmd#filter-before-converting-amounts)
-with validation on finished ahead of Tidy Finance in five of six trials.
-Its median advantage was small relative to the variation between runs.
-We measured the transfer and analysis separately, so adding the medians
-can give a different result from timing the complete process.
+## How much CPU time did each method use?
+
+Wall time measures how long we waited. CPU time adds up work across
+threads. The [streaming reader](full-zips.qmd#filter-before-converting-amounts)
+used the [Rust field counter](full-zips.qmd#field-counts) and finished
+sooner in all six pairs. Median wall time was 39% shorter and median CPU
+time was 3% lower. The median ratio of CPU to wall time was 2.83 for
+streaming and 1.76 for Tidy Finance. Both used
+four Polars workers. Streaming also overlaps decompression with parsing.
+
+::: {.callout-note collapse="true"}
+## See all 12 runs in execution order
+
+Wall and CPU times are in seconds. Load is the one-minute system load
+average when a run started. The last two columns count pages swapped
+in and out and pages compressed in memory across the whole Mac. Each
+page is 16 KiB. The [CSV](data/zip_to_final_timings.csv) also gives
+user and system CPU time and load averages at both ends of each run.
+
+{{< include _local-diagnostics.md >}}
+:::
+
+The starting one-minute load ranged from 4.62 to 5.40 on a Mac with
+14 logical CPUs. The system swapped in four pages and swapped out
+none. Memory compression occurred during all six Tidy Finance runs
+and none of the streaming runs. These counters cover the entire machine.
+
+The [earlier trials with optional checks](data/zip_to_final_timings_optional_checks.csv)
+included a third method that skipped three checks. Both current package
+readers always [apply them](full-zips.qmd#validation).
+
+We also saved the [previous Python runs](data/zip_to_final_timings_before_rust.csv),
+[results before changing parsers](data/zip_to_final_timings_before_polars.csv),
+[the earlier text reader](data/zip_to_final_timings_before_txt.csv) and
+[a run under heavier load](data/zip_to_final_timings_loaded.csv). To
+estimate the effect of changing the parser, we [alternated the two
+versions](full-zips.qmd#block-parsing) on the same ZIPs.

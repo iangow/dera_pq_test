@@ -55,22 +55,139 @@ Only those amounts need converting. Joining on the accession number
 (`adsh`) then selects the 10-K filings and supplies the reporting date.
 The same join serves both the accounting and cover-page calculations.
 
-The reader decompresses every record. Within each block, Arrow parses
-the requested columns of `num` and `num_notes` in parallel. Polars can
-then filter on columns such as `tag` and `qtrs` before converting dates
-and amounts. The [individual table reader](individual-tables.qmd) uses
-the same code.
+The reader decompresses every record. Polars parses the requested columns
+in each block and filters on fields such as `tag` and `qtrs` before
+converting dates and amounts. The [individual table reader](individual-tables.qmd)
+uses the same code.
 
-In [paired trials](data/streaming_filter_timings.csv) using the same query
-on local ZIPs with validation on, the new reader reduced median time
-from 6.24 to 5.04 seconds. We ran each version four times and alternated
-which ran first.
+In [earlier trials](data/streaming_filter_timings.csv) with the Arrow parser
+and validation on, changing the reader reduced median time
+from 6.24 to 5.04 seconds. We ran each version
+four times and alternated which ran first.
 
 We also tried checking each accession number against a list of 10-Ks
 before the join. That cut the number of `num_notes` amounts to convert
 to 201,164, but we still needed the join for reporting dates. The extra
 lookups took longer in three of four pairs, so we left them out of
 [the quarterly comparison](tidy-finance.qmd#why-the-first-run-takes-longer).
+
+## Parsing decompressed blocks {#block-parsing}
+
+Polars can fill in missing fields on short rows and ignore surplus
+fields when a query selects only some columns. Counting tabs across
+an entire block can miss a short row followed by a long row.
+
+The optional Rust helper counts tabs on each physical line before
+Polars selects columns. It reads the decompressed bytes in place.
+If a quoted tab could mask a missing field, a line has the wrong
+width or the helper is unavailable, the reader appends a temporary
+field and verifies its position after parsing. Both paths compare
+the parsed row count with the number of physical lines.
+
+If a record has the wrong width or the quoting is ambiguous, the
+reader retries that block with Arrow. A 2014 Q2 numeric footnote, for
+example, begins with one quoted phrase and contains a second one. The
+fallback preserves the quotation marks around the second phrase.
+Retrying a block requires no additional ZIP read or HTTP request.
+
+We checked the Rust reader against the previous Python field check on
+[67 tables from 28 quarters](data/polars_repairs.csv), including all 43
+files in the [earlier row-loss audit](data/merged_records.csv).
+All 209,498,429 records matched in order, including every field before
+type conversion. Both readers repaired 84 rows with extra tabs and
+142 fields with unmatched quotes. The Rust build retried 854 of 5,322
+blocks with Arrow in memory. No table required a restart. Polars handled
+all 324 blocks of `num_notes` and `txt_notes` for 2024 Q1.
+
+This comparison covers streaming queries. When building a reusable
+Parquet repository, `convert_dera_file()` can reread a whole table
+to preserve the wording of footnotes and record parsing diagnostics.
+The Rust helper applies to queries through `scan_dera_zip()` with
+`streaming=True` and `scan_dera_sec()`.
+
+## Can we check field counts faster? {#field-counts}
+
+We ran [six pairs](data/rust_timings.csv) on the cached 2024 Q1 ZIPs,
+alternating which method went first. Both used the same installed
+wheel. For the fallback runs we disabled just the Rust helper.
+Every run included all checks, accounting calculations and the final
+Parquet write.
+
+{{< include _width.md >}}
+
+The Rust helper finished sooner in all six pairs. Median elapsed time
+fell by 0.510 seconds (15%) and CPU time fell by 0.203 seconds (2.4%).
+All 12 outputs matched Tidy Finance exactly. We also kept the
+[earlier C experiment](data/width_timings.csv).
+
+## Earlier comparison of Arrow and Polars
+
+These [earlier paired trials](data/polars_timings.csv) predate the removal of
+the validation switch. We alternated the Arrow and Polars parsers on
+the same 2024 Q1 ZIPs. Both used the faster text-note preprocessing
+described below. Each row shows medians from four complete runs.
+
+| Checks | Parser | Wall (s) | CPU (s) | Peak RSS (MiB) |
+| :-- | :-- | --: | --: | --: |
+| On | Arrow | 3.455 | 10.776 | 2,027 |
+| On | Polars | 3.335 | 8.240 | 1,906 |
+| Off | Arrow | 2.857 | 10.057 | 2,029 |
+| Off | Polars | 3.330 | 8.251 | 1,901 |
+
+The Polars reader used less CPU time and less peak memory in all
+eight pairs. With validation on, it finished sooner in all four pairs.
+Median CPU time fell by 24% and elapsed time by 3%. With validation
+off, median CPU time fell by 18%, but elapsed time rose by 17%.
+
+We also tried omitting the temporary final field in four diagnostic
+runs with validation off. Median wall time fell from 3.330 to 2.763
+seconds. That change alone was enough to reverse the slowdown, but
+it could let a short record or an extra tab go undetected. Both modes
+kept the field-count check. The CSV labels the previous
+reader `prior`, the package `current` and the diagnostic version `probe`.
+All 20 outputs matched Tidy Finance exactly.
+
+## Repairing text notes {#text-notes}
+
+A stray opening quote can cause a CSV reader to combine several SEC
+records. We check for these quotes before parsing, using byte searches
+to find field boundaries. The field-count check lets us defer repairs
+for extra tabs until we see an irregular block. Both streaming readers
+apply these repairs.
+
+The following experiment predates the switch to Polars for parsing.
+Both versions used Arrow.
+
+We compared all columns of `txt_notes` in [18 historical quarters
+and 2024 Q1](data/txt_notes_repairs.csv). Both readers returned the same
+11,563,299 records in the same order, with 84 tab repairs and 15 quote
+repairs. The 2024 Q1 file alone contained 1,443,193 rows and needed
+no repairs. With those blocks already decompressed, the time spent
+preparing them for Arrow fell from 1.32 to 0.10 CPU seconds. The full
+comparison below includes decompression, parsing and the calculation.
+
+We alternated the previous reader (`36aa163`) and the revised reader on
+the same 2024 Q1 ZIPs. The query, thread settings and final write stayed
+the same. We ran four pairs per validation setting and repeated the
+experiment after memory pressure eased. All 32 outputs matched Tidy
+Finance exactly. The table shows medians from the second set of trials.
+
+| Checks | Reader | Wall (s) | CPU (s) | Peak RSS (MiB) |
+| :-- | :-- | --: | --: | --: |
+| On | Previous | 5.056 | 12.755 | 2,020 |
+| On | Revised | 3.633 | 11.254 | 2,018 |
+| Off | Previous | 4.158 | 11.630 | 2,040 |
+| Off | Revised | 2.969 | 10.412 | 2,010 |
+
+The revised reader finished sooner and used less CPU time in all 16
+pairs across the [first set](data/txt_notes_timings_loaded.csv) and the
+[repeat](data/txt_notes_timings.csv). In the repeat, median wall time fell
+by 28% with checks on and 29% with checks off. The corresponding savings
+in CPU time were 12% and 10%.
+
+The Mac compressed memory during every run of the first set and none
+of the repeat runs. Median peak RSS was higher for the revised reader
+in the first set. That difference disappeared in the repeat.
 
 ## What stays on disk
 
@@ -82,12 +199,12 @@ account for nearly all the retained space.
 
 ## Validation {#validation}
 
-The streaming reader checks that physical lines and parsed rows agree,
-checks numeric notes for unmatched opening quotes and verifies each
-batch's column names and types. With the same previously checked ZIPs
-you can use `streaming=True, validate=False` to skip these three checks.
-The ZIP member names, column headers and basic parsing checks remain in
-force. A short `head()` is insufficient to validate a whole table.
+The local ZIP and direct SEC streaming readers check the selected
+member names and headers, validate the number of fields in each row,
+and require one parsed record per physical line. They check for any
+unmatched opening quotes left in numeric notes after repair and ask
+Polars to verify each batch's column names and types. These checks
+apply to every block read. A short `head()` may leave later records unread.
 
 Tidy Finance treats quotes literally and truncates fields beyond the
 expected width. This handles some irregular rows differently. For

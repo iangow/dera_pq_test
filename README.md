@@ -32,9 +32,13 @@ for each run.
 The full individual-table comparison calls `dp.scan_dera_sec()`. Use
 `--replay "$ZIP_ROOT"` in place of `--live` to serve the pinned archives
 over loopback. The default groups whole companies into three batches.
-Use `--batches 1` for the earlier single calculation. See the
-[local replays](replay_timings.csv) and [memory by interval](memory_by_source.csv).
-The original [live run](full_timings.csv) used one group.
+The [recorded runs](individual_timings.csv) used `dera_pq` commit
+`20f3a72` with the Rust field counter and four Polars threads. See the
+[per-archive transfers](individual_transfers.csv) and
+[interval memory peaks](individual_memory.csv). The `ranges` rows used
+the live SEC server and the `replay` rows used the local HTTP server.
+The earlier [live run](full_timings.csv) used one group. Both
+[earlier replays](replay_timings.csv) used three.
 
 ## Try one quarter
 
@@ -138,12 +142,14 @@ memory for the full run.
 currency, unique firm-year and accession keys, and all 33 values in
 [`note_values.csv`](https://github.com/tidy-finance/blog/blob/d7711cd5c6bd26b787efc0cd2906e1651969cda4/posts/sec-financial-statements/note_values.csv).
 The [full-sample comparison](book/full-sample.qmd) checks all 46 columns.
-The live [individual-table reader](range_scan.py) and Tidy Finance agreed
-exactly for all 90,130 firm-years. The live run took 10.6 minutes.
+Both [individual-table runs](range_scan.py) matched the Tidy Finance
+output byte for byte. The live SEC run took 9.9 minutes and peaked
+at 3.00 GiB of RAM. Replaying the same requests locally took
+193.0 seconds and peaked at 3.16 GiB.
 Tidy Finance took 6.6 minutes from cached ZIPs. Its estimated total of
 35.1 minutes includes downloading and testing the ZIPs.
-See the [process measurements](full_timings.csv), [ZIP log](zip_downloads.csv)
-and [individual-table log](individual_downloads.csv).
+See the [Tidy Finance measurements](full_timings.csv),
+[ZIP log](zip_downloads.csv) and [original live log](individual_downloads.csv).
 
 **Check older Parquet files before reusing them.** Two runs against the
 same existing repository agreed with each other, yet 462 cells differed
@@ -174,6 +180,47 @@ statement quarters and 69 notes periods. The ticker list and manual
 adjustments are local in all comparisons. Each benchmark is a separate
 experiment. Machine load varied, so compare methods within each table.
 
+To reproduce the accelerated runs from an editable checkout, build
+the helper once with Rust and Cargo installed. Run the following
+commands from `dera_pq_test`.
+
+```sh
+(cd ../dera_pq/python && uv run --locked --with maturin maturin develop --release --locked --skip-install)
+uv run --locked dera-pq doctor --json
+```
+
+Check that `field_counter` is `rust`. The Python fallback supports
+the same queries. Rendering the book from saved results works
+without Rust.
+
+### CPU time, load and swapping
+
+[The measurement helper](bench_metrics.py) snapshots the following counters
+around each run. The snapshots and the comparison with the reference
+fall outside the wall timer.
+
+* `cpu_seconds` adds user and system CPU seconds for the child processes
+  that the benchmark waits for. This includes work on all their threads,
+  so CPU time can exceed elapsed time. For downloads and HTTP trials it
+  also includes the calling client thread. The local server threads and
+  the separate resource sampler are excluded. The CSV reports each
+  component separately.
+* `started_utc` and `logical_cpus` identify the start time and machine
+  capacity. `load1_start` and `load1_end` record the system's one-minute
+  load average at each boundary. The CSV also includes five- and
+  fifteen-minute averages. These measures include recent benchmark runs
+  and other activity on the machine.
+* `swap_in_pages` and `swap_out_pages` are changes in system-wide page
+  counters from `vm_stat` on macOS or `/proc/vmstat` on Linux. The CSV
+  includes `page_bytes`. On macOS we also record pages compressed and
+  decompressed in memory. Blank values mean that a counter was unavailable
+  or reset. Zero means the counter did not increase.
+
+The [ZIP-to-final trials](zip_to_final_timings.csv), [paired text-note
+trials](txt_notes_timings.csv), [parser trials](polars_timings.csv),
+[field-count trials](rust_timings.csv), [HTTP trials](http_timings.csv) and
+[resource profiles](resources.csv) include these fields.
+
 ## From HTTP to the final Parquet file
 
 Run the [end-to-end benchmark](http_benchmark.py) with the two ZIPs in
@@ -188,8 +235,8 @@ cache, serve unmodified SEC archives from a local HTTP server and stop
 after writing the final Parquet file. The timer includes requests, pacing,
 decompression, integrity checks, selection and accounting. It excludes
 server setup, reference generation and comparisons. We rotate the order
-and give each Python process four Polars threads and a separate Arrow
-pool limited to four threads.
+and give each Python process four Polars threads. Both `dera_pq` methods
+use the same parser for decompressed blocks.
 
 The current queries use the filing joins to select 10-Ks. We kept the
 [timings](http_timings_early_ids.csv) and [resource measurements](resources_early_ids.csv)
@@ -198,11 +245,19 @@ from the experiment with extra filing lookups, as well as the
 from before the reader changes. Use the [paired comparisons](#filtering-before-conversion)
 below to assess the effect of one change at a time.
 
-| 2024 Q1 pipeline | HEAD | GET | Response bodies | Median elapsed |
-|:---|---:|---:|---:|---:|
-| Tidy Finance, both ZIPs and a new filtered cache | 0 | 2 | 709.3 MiB | 32.271 s |
-| `dera_pq`, both ZIPs followed by streaming | 2 | 2 | 709.3 MiB | 10.260 s |
-| Individual table downloads | 0 | 9 | 562.6 MiB | 6.860 s |
+| 2024 Q1 pipeline | HEAD | GET | Response bodies | Wall (s) | CPU (s) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Tidy Finance, both ZIPs and a new filtered cache | 0 | 2 | 709.3 MiB | 25.393 | 26.818 |
+| `dera_pq`, both ZIPs followed by streaming | 2 | 2 | 709.3 MiB | 7.063 | 11.327 |
+| Individual table downloads | 0 | 9 | 562.6 MiB | 4.321 | 8.405 |
+
+The table reports medians. Both package methods used the Rust helper.
+We kept [timings](http_timings_before_rust.csv) and
+[resource profiles](resources_before_rust.csv) before enabling Rust, and [timings](http_timings_before_polars.csv)
+and [resource profiles](resources_before_polars.csv) for the Arrow parser.
+The [earlier timings](http_timings_before_txt.csv)
+and [resource profiles](resources_before_txt.csv) predate the
+text-note changes.
 
 The two full downloads retain their usual archive tests. Tidy Finance
 runs `unzip -tq` and `dera_pq` tests the ZIPs in Python. The [replication client](range_scan.py)
@@ -215,12 +270,12 @@ member as it arrives and checks its CRC. It saves 20.7% of the transferred
 bytes. It leaves no reusable ZIPs and cannot check the unrequested members.
 The quarterly experiment uses the local replay server. The separate full-sample command streams the same kinds of requests from the SEC.
 
-Before timing, the benchmark runs the streaming queries with validation
-on and checks their result against a fresh Tidy Finance reference. Both
-timed `dera_pq` routes then skip the three extra streaming checks described
-below. Use `--validate` to repeat them inside the timer. All nine timed
-outputs matched exactly, including types and all values in 3,940 rows and
-46 columns after sorting by CIK and fiscal year.
+Both timed `dera_pq` routes include all streaming checks. All nine timed
+outputs matched the fresh Tidy Finance reference, including types and
+values in 3,940 rows and 46 columns after sorting by CIK and fiscal year.
+We kept the [timings](http_timings_optional_checks.csv) and
+[resource profiles](resources_optional_checks.csv) for the last run
+that skipped the optional checks.
 
 These are local HTTP timings. An internet connection adds latency and
 bandwidth constraints. In a separate live test, two requests to SEC.gov
@@ -342,8 +397,8 @@ needs a fresh reader to repeat a scan.
 
 The streaming reader cleans `tag` and `form` first, then fields such as
 `adsh`, `qtrs` and `coreg`. Polars can apply filters on those columns before
-converting dates and amounts. Arrow parses the requested columns of
-`num` and `num_notes` in parallel in 2 MiB chunks within each 8 MiB block.
+converting dates and amounts. Polars parses the requested columns
+directly from blocks of about 8 MiB, ending at record boundaries.
 Decompression remains sequential for each ZIP member.
 
 In [the current queries](inputs.py), filtering by tag left 275,727 of
@@ -353,8 +408,8 @@ on `qtrs` and `coreg` before converting amounts reduced the count from
 and supply their reporting dates. This works for both the accounting
 and cover-page selections.
 
-Four [paired comparisons](streaming_filter_timings.csv) used the same two
-local ZIPs with validation on. For each comparison we ran each version
+Four [earlier comparisons](streaming_filter_timings.csv) used the Arrow
+parser with validation on. For each comparison we ran each version
 four times, alternating which ran first. All 32 outputs matched the Tidy
 Finance reference. Compare times within each row as system load varied.
 
@@ -388,43 +443,164 @@ block ahead while parsing the current block. `pl.collect_all()` lets Polars
 run independent scans together. The queries read the seven members once
 each and write only the final file.
 
-| 2024 Q1 pipeline | Median seconds | Range in seconds | Median peak RSS (MiB) |
-|:---|---:|---:|---:|
-| Tidy Finance (`zip`) | 8.304 | 7.556–15.555 | 1,776 |
-| `dera_pq` with default streaming checks (`stream`) | 8.030 | 6.487–10.515 | 1,508 |
-| `dera_pq` with `validate=False` (`unchecked`) | 6.882 | 5.749–9.702 | 1,500 |
+| 2024 Q1 pipeline | Wall (s) | Wall range (s) | CPU (s) | Peak RSS (MiB) |
+| :--- | ---: | ---: | ---: | ---: |
+| Tidy Finance (`zip`) | 4.902 | 4.719–5.285 | 8.635 | 2,401 |
+| `dera_pq` (`stream`) | 2.988 | 2.913–3.179 | 8.410 | 1,861 |
 
-The [six trials](zip_to_final_timings.csv) cover all six orderings,
-with four Polars threads and a separate Arrow pool limited to four
-threads per process. The first checked scan must match Tidy Finance
-before the first unchecked scan starts. All 18 outputs matched exactly.
-The median time with `validate=False` was 1.15 seconds
-shorter than with the default checks.
+The [six pairs](zip_to_final_timings.csv) alternate which method runs
+first. Each process has four Polars threads. The table shows medians
+and the range of elapsed times. All 12 outputs matched exactly across
+3,940 rows and 46 columns. Streaming with Rust finished sooner in all
+six pairs, with 39% lower median elapsed time and 3% lower median CPU time.
 
-We kept the trials [with extra filing lookups](zip_to_final_timings_early_ids.csv)
+The starting one-minute load ranged from 4.62 to 5.40 on a Mac with
+14 logical CPUs. The system swapped in four pages and swapped out
+none. Memory compression occurred during all six Tidy Finance runs
+and none of the streaming runs. These counters cover the entire machine.
+
+The [last three-way comparison](zip_to_final_timings_optional_checks.csv)
+included an option to skip some streaming checks. Both package readers
+now run those checks on every scan.
+
+We saved the [previous Python runs](zip_to_final_timings_before_rust.csv),
+[the last Arrow results](zip_to_final_timings_before_polars.csv),
+[the earlier text reader](zip_to_final_timings_before_txt.csv),
+[a run under heavier load](zip_to_final_timings_loaded.csv)
+and the runs [before collecting CPU data](zip_to_final_timings_before_metrics.csv),
+[with extra filing lookups](zip_to_final_timings_early_ids.csv)
 and [before the reader changes](zip_to_final_timings_previous.csv).
-Machine load varied between experiments.
+
+### Parsing decompressed blocks
+
+Polars can fill in missing fields on short rows and ignore surplus
+fields when a query selects only some columns. Counting tabs across
+an entire block can miss a short row followed by a long row.
+
+The optional Rust helper counts tabs on each physical line before
+Polars selects columns. It reads the decompressed bytes in place.
+If a quoted tab could mask a missing field, a line has the wrong
+width or the helper is unavailable, the reader appends a temporary
+field and verifies its position after parsing. Both paths compare
+the parsed row count with the number of physical lines.
+
+If a record has the wrong width or the quoting is ambiguous, the
+reader retries that block with Arrow. A 2014 Q2 numeric footnote, for
+example, begins with one quoted phrase and contains a second one. The
+fallback preserves the quotation marks around the second phrase.
+Retrying a block requires no additional ZIP read or HTTP request.
+
+We checked the Rust reader against the previous Python field check on
+[67 tables from 28 quarters](polars_repairs.csv), including all 43
+files in the [earlier row-loss audit](merged_records.csv).
+All 209,498,429 records matched in order, including every field before
+type conversion. Both readers repaired 84 rows with extra tabs and
+142 fields with unmatched quotes. The Rust build retried 854 of 5,322
+blocks with Arrow in memory. No table required a restart. Polars handled
+all 324 blocks of `num_notes` and `txt_notes` for 2024 Q1.
+
+This comparison covers streaming queries. When building a reusable
+Parquet repository, `convert_dera_file()` can reread a whole table
+to preserve the wording of footnotes and record parsing diagnostics.
+The Rust helper applies to queries through `scan_dera_zip()` with
+`streaming=True` and `scan_dera_sec()`.
+
+### Comparing field counts
+
+We ran [six pairs](rust_timings.csv) on the cached 2024 Q1 ZIPs,
+alternating which method went first. Both used the same installed
+wheel. For the fallback runs we disabled just the Rust helper.
+Every run included all checks, accounting calculations and the final
+Parquet write.
+
+| Field check | Wall (s) | Wall range (s) | CPU (s) | Peak RSS (MiB) |
+|:--|--:|--:|--:|--:|
+| Python fallback | 3.434 | 3.381–3.482 | 8.512 | 1,897 |
+| Rust helper | 2.924 | 2.908–2.955 | 8.309 | 1,863 |
+
+The Rust helper finished sooner in all six pairs. Median elapsed time
+fell by 0.510 seconds (15%) and CPU time fell by 0.203 seconds (2.4%).
+All 12 outputs matched Tidy Finance exactly. We also kept the
+[earlier C experiment](width_timings.csv).
+
+```sh
+OMP_NUM_THREADS=4 uv run --locked python benchmark.py --rust --reps 6
+```
+
+To repeat the [C prototype](benchmark_width.py) measurements, run
+`benchmark.py --width --reps 6` with the universal wheel and a C compiler.
+
+### Earlier comparison of Arrow and Polars
+
+These [earlier paired trials](polars_timings.csv) predate the removal of
+the validation switch. We alternated the Arrow and Polars parsers on
+the same 2024 Q1 ZIPs. Both used the faster text-note preprocessing
+described below. Each row shows medians from four complete runs.
+
+| Checks | Parser | Wall (s) | CPU (s) | Peak RSS (MiB) |
+| :-- | :-- | --: | --: | --: |
+| On | Arrow | 3.455 | 10.776 | 2,027 |
+| On | Polars | 3.335 | 8.240 | 1,906 |
+| Off | Arrow | 2.857 | 10.057 | 2,029 |
+| Off | Polars | 3.330 | 8.251 | 1,901 |
+
+The Polars reader used less CPU time and less peak memory in all
+eight pairs. With validation on, it finished sooner in all four pairs.
+Median CPU time fell by 24% and elapsed time by 3%. With validation
+off, median CPU time fell by 18%, but elapsed time rose by 17%.
+
+We also tried omitting the temporary final field in four diagnostic
+runs with validation off. Median wall time fell from 3.330 to 2.763
+seconds. That change alone was enough to reverse the slowdown, but
+it could let a short record or an extra tab go undetected. Both modes
+kept the field-count check. The CSV labels the previous
+reader `prior`, the package `current` and the diagnostic version `probe`.
+All 20 outputs matched Tidy Finance exactly.
+
+### Faster text-note processing
+
+These earlier tests used Arrow for both versions. We changed the reader
+to check for unmatched quotes using byte searches and let Arrow check
+field counts as it parsed `txt_notes`. A malformed block could be
+repaired and retried in memory. A [comparison of 18 earlier quarters and
+2024 Q1](txt_notes_repairs.csv) matched all 11,563,299 text records in
+order, including the same 84 tab repairs and 15 quote repairs.
+
+We alternated the previous reader (`36aa163`) and the revised reader on
+the same 2024 Q1 ZIPs. The query, thread settings and final write stayed
+the same. We ran four pairs per validation setting and repeated the
+experiment after memory pressure eased. All 32 outputs matched Tidy
+Finance exactly. The table shows medians from the second set of trials.
+
+| Checks | Reader | Wall (s) | CPU (s) | Peak RSS (MiB) |
+| :-- | :-- | --: | --: | --: |
+| On | Previous | 5.056 | 12.755 | 2,020 |
+| On | Revised | 3.633 | 11.254 | 2,018 |
+| Off | Previous | 4.158 | 11.630 | 2,040 |
+| Off | Revised | 2.969 | 10.412 | 2,010 |
+
+The revised reader finished sooner and used less CPU time in all 16
+pairs across the [first set](txt_notes_timings_loaded.csv) and the
+[repeat](txt_notes_timings.csv). In the repeat, median wall time fell
+by 28% with checks on and 29% with checks off. The corresponding savings
+in CPU time were 12% and 10%.
+
+The Mac compressed memory during every run of the first set and none
+of the repeat runs. Median peak RSS was higher for the revised reader
+in the first set. That difference disappeared in the repeat.
 
 ### What validation covers
 
-Both `scan_dera_zip()` and `read_dera_zip()` default to `validate=True`.
-With `streaming=True` the reader performs three extra checks.
+The local ZIP and direct SEC streaming readers always check member
+names, column headers and field counts. They also
 
-1. Compare the number of physical lines with the parsed record count in
-   every block. A malformed quote can silently combine two lines.
-2. Detect fields in `num_notes` that start with a quote after a tab and
-   contain an odd number of quotes.
-3. Ask Polars to verify each batch against the declared column names and types.
+1. Require one parsed row per physical line in each block.
+2. Check for unmatched opening quotes left in `num_notes` after repair.
+3. Ask Polars to check each batch against its declared names and types.
 
-The pinned Tidy Finance reader performs none of these three checks. It
-treats quotes literally and truncates extra fields. Its download integrity
-test is separate. Our Arrow comparison checks member names and headers and
-uses PyArrow's CSV parser, as does the package with `validate=False`.
-Turning off validation preserves those checks and the download policy.
-
-For unchanged, previously checked inputs, use `streaming=True, validate=False`
-in Python or `prepare.py --sample --streaming --no-validate` in this project.
-If a checked scan reports malformed rows, use `--from-zips` for repairs.
+The pinned Tidy Finance reader treats quotes literally and truncates
+extra fields. Its ZIP integrity test is separate. If a streaming scan
+fails, use `--from-zips` to try the whole-member repairs.
 
 Before the read-ahead and quote-search changes, [36 runs](validation_timings.csv)
 compared the original streaming reader with each extra check disabled in
@@ -577,8 +753,8 @@ threads. The benchmark uses POSIX `wait4` and symlinks.
 
 Keep `dera_pq` beside this repository. The uv environment uses
 `../dera_pq/python` as an editable dependency. It needs the version with
-support for `files=` and `tables=` in `update_dera()` and the `validate` option in
-`scan_dera_zip()`.
+support for `files=` and `tables=` in `update_dera()` and the shared streaming
+reader in `scan_dera_zip()` and `scan_dera_sec()`.
 
 1. Run `uv sync --locked`. Set `DATA_DIR` to your Parquet root and
    `RAW_DATA_DIR` to a ZIP cache root in an ignored `.env`. For SEC downloads

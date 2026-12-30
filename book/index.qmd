@@ -12,7 +12,7 @@ Each run starts with an empty client cache and ends with the same
 
 ::: {.figure-note}
 Medians from three trials per method on one Mac. Each row has its own scale.
-The server ran locally. The last two columns use `dera_pq`.
+The server ran locally. Both `dera_pq` methods used the Rust field counter.
 :::
 
 The biggest difference is what has to fit on disk while the calculation
@@ -27,6 +27,9 @@ answer and require another transfer for a fresh calculation.
   write. A local server sends the original SEC bytes, so these timings
   exclude internet latency. Both downloaders retain their pacing and
   ZIP integrity checks.
+- **CPU time** adds user and system time across the client thread and
+  its child processes. Parallel work can use several CPU seconds in one
+  second of wall time. The local server and resource sampler are excluded.
 - **Peak RAM** is the largest observed sum of resident memory across the
   client and its descendants. Shared pages can count more than once.
 - **Peak disk** is the largest combined size of files present at one
@@ -39,14 +42,18 @@ answer and require another transfer for a fresh calculation.
 We timed three runs, then repeated them to measure RAM and disk about
 every 20 milliseconds. Brief peaks may fall between samples. The disk
 tables use file lengths. The raw observations also include allocated
-blocks. Each process used four Polars threads. Arrow had a separate pool
-limited to four threads for parallel numeric parsing. Each method ran
+blocks. All three methods used four Polars threads. The streaming
+readers also decompress up to one block ahead per member. Each method ran
 once in each position. The operating system's file cache stayed in place.
 
-Before timing we ran the `dera_pq` queries with validation on. We then
-skipped three [streaming checks](full-zips.qmd#validation) in both timed
-variants. All timed and profiled outputs matched the fresh Tidy Finance
+Both `dera_pq` methods include all [streaming checks](full-zips.qmd#validation)
+inside the timer. All timed and profiled outputs matched the fresh Tidy Finance
 reference by CIK and fiscal year, including data types and values.
+
+Starting one-minute load ranged from 3.63 to 7.28 on this 14-core Mac.
+During the last Tidy Finance run the Mac swapped out 18,092 pages.
+The [paired measurements on local ZIPs](full-zips.qmd#field-counts)
+isolate the effect of the Rust helper.
 
 ## Reproduce the comparison
 
@@ -57,10 +64,25 @@ shared ZIP cache in `.env`. The initial `fetch.py --benchmark` command uses
 then use the local server. On a new checkout, run `book/readings.py` once
 to create the initial tables before Quarto indexes the chapters.
 
+To reproduce the accelerated runs from an editable checkout, build
+the helper once with Rust and Cargo installed. Run the following
+commands from `dera_pq_test`.
+
+```sh
+(cd ../dera_pq/python && uv run --locked --with maturin maturin develop --release --locked --skip-install)
+uv run --locked dera-pq doctor --json
+```
+
+Check that `field_counter` is `rust`. The Python fallback supports
+the same queries. Rendering the book from saved results works
+without Rust.
+
 ```sh
 uv run --locked python fetch.py --benchmark
 uv run --locked python book/readings.py
 export OMP_NUM_THREADS=4
+uv run --locked python benchmark.py --rust --reps 6
+uv run --locked python benchmark.py --zip-to-final --reps 6
 uv run --locked python http_benchmark.py
 uv run --no-sync --with psutil==7.2.2 python profile_http.py
 quarto render book
@@ -69,3 +91,11 @@ quarto render book
 Download the [timings](data/http_timings.csv) or the
 [resource measurements](data/resources.csv). Rendering reads these results
 and checks the local 2024 Q1 source revisions. It does not rerun the benchmarks.
+We kept the [timings](data/http_timings_before_rust.csv) and
+[resource measurements](data/resources_before_rust.csv) before adding Rust,
+and the [timings](data/http_timings_optional_checks.csv) and
+[resource measurements](data/resources_optional_checks.csv) from the
+last runs with optional checks disabled, along with the
+[timings](data/http_timings_before_polars.csv) and
+[resource measurements](data/resources_before_polars.csv) from the
+previous reader.

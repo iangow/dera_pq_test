@@ -56,13 +56,16 @@ members we never requested.
 
 ## Repeat the local experiment
 
-From the project root, the same command compares all three approaches.
-To include the three streaming checks during the timed runs, use
+From the project root, this command compares all three approaches.
+Both package readers perform all streaming checks in each timed run.
 
 ```sh
-uv run --locked python http_benchmark.py --validate
+uv run --locked python http_benchmark.py
 ```
 
 The local server makes it possible to repeat this experiment without
 repeatedly requesting the same data from the SEC. Its response time
 is different from what a remote user will experience.
+
+For the [full sample](full-sample.qmd#results), we measured both a live SEC
+run and a local replay of all 451 tables with the same package revision.

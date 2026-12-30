@@ -34,6 +34,7 @@ def summary():
     resources = read("resources.csv")
     measures = [
         ("Elapsed", "s", "seconds"),
+        ("CPU time", "s", "cpu_seconds"),
         ("Peak RAM", "MiB", "rss"),
         ("Peak disk", "MiB", "peak_disk"),
         ("Retained", "MiB", "end_disk"),
@@ -47,7 +48,7 @@ def summary():
         "</tr></thead><tbody>",
     ]
     for label, unit, field in measures:
-        data = timing if field in ("seconds", "received") else resources
+        data = timing if unit == "s" or field == "received" else resources
         values = [
             median(float(r[field]) for r in data if r["method"] == key)
             / (1 if unit == "s" else MIB)
@@ -107,24 +108,47 @@ def summary():
         write(f"disk-{method}", "\n".join(table))
 
     local = read("zip_to_final_timings.csv")
-    labels = {
-        "zip": "Tidy Finance",
-        "stream": "Full ZIPs, validation on",
-        "unchecked": "Full ZIPs, validation off",
-    }
+    timings("local", local, {"zip": "Tidy Finance", "stream": "Full ZIPs"})
+    timings(
+        "width",
+        read("rust_timings.csv"),
+        {"python": "Python fallback", "rust": "Rust helper"},
+    )
+
+    details = [
+        "| Trial | Method | Wall | CPU | Load | Swap in / out | Compressed |",
+        "|--:|:--|--:|--:|--:|--:|--:|",
+    ]
+    names = {"zip": "Tidy Finance", "stream": "Full ZIPs"}
+    for row in local:
+        load = row["load1_start"]
+        load = f"{float(load):.2f}" if load else "—"
+        compressed = row["compressed_pages"]
+        compressed = f"{int(compressed):,}" if compressed else "—"
+        details.append(
+            f"| {row['trial']} | {names[row['method']]} | "
+            f"{float(row['seconds']):.3f} | {float(row['cpu_seconds']):.3f} | "
+            f"{load} | {row['swap_in_pages'] or '—'} / "
+            f"{row['swap_out_pages'] or '—'} | {compressed} |"
+        )
+    write("local-diagnostics", "\n".join(details))
+
+
+def timings(name, trials, labels):
     table = [
-        "| Local ZIPs | Median (s) | Range (s) | Peak RAM (MiB) |",
-        "|:--|--:|--:|--:|",
+        "| Local ZIPs | Wall (s) | Range (s) | CPU (s) | Peak RAM (MiB) |",
+        "|:--|--:|--:|--:|--:|",
     ]
     for key, label in labels.items():
-        rows = [r for r in local if r["method"] == key]
+        rows = [r for r in trials if r["method"] == key]
         times = [float(r["seconds"]) for r in rows]
         peak = median(float(r["peak_mib"]) for r in rows)
+        cpu = median(float(r["cpu_seconds"]) for r in rows)
         table.append(
             f"| {label} | {median(times):.3f} | "
-            f"{min(times):.3f}–{max(times):.3f} | {peak:,.0f} |"
+            f"{min(times):.3f}–{max(times):.3f} | {cpu:.3f} | {peak:,.0f} |"
         )
-    write("local", "\n".join(table))
+    write(name, "\n".join(table))
 
 
 def local_inputs():
@@ -173,15 +197,37 @@ if __name__ == "__main__":
     (BOOK / "data").mkdir(exist_ok=True)
     for name in (
         "http_timings.csv",
+        "http_timings_optional_checks.csv",
+        "resources_optional_checks.csv",
+        "zip_to_final_timings_optional_checks.csv",
+        "width_timings.csv",
+        "rust_timings.csv",
+        "http_timings_before_rust.csv",
+        "resources_before_rust.csv",
+        "zip_to_final_timings_before_rust.csv",
+        "http_timings_before_polars.csv",
+        "resources_before_polars.csv",
+        "zip_to_final_timings_before_polars.csv",
+        "polars_timings.csv",
+        "polars_repairs.csv",
         "zip_downloads.csv",
         "full_timings.csv",
         "replay_timings.csv",
         "memory_by_source.csv",
         "merged_records.csv",
         "individual_downloads.csv",
+        "individual_timings.csv",
+        "individual_transfers.csv",
+        "individual_memory.csv",
         "download_timings.csv",
         "resources.csv",
         "zip_to_final_timings.csv",
+        "zip_to_final_timings_before_metrics.csv",
+        "zip_to_final_timings_before_txt.csv",
+        "zip_to_final_timings_loaded.csv",
+        "txt_notes_timings.csv",
+        "txt_notes_timings_loaded.csv",
+        "txt_notes_repairs.csv",
         "streaming_filter_timings.csv",
     ):
         copyfile(ROOT / name, BOOK / "data" / name)

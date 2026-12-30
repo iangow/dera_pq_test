@@ -100,6 +100,11 @@ main .table code { white-space: normal; }
 .ram { margin: 1.3rem 0; font-variant-numeric: tabular-nums; }
 .ram label, .ram output { display: block; font-weight: 600; }
 .ram .peaks { display: flex; align-items: end; height: 7.3rem; margin: .45rem .45rem 0; }
+.ram .peaks[hidden] { display: none; }
+.ram select {
+  margin: .45rem 0; padding: .24rem .5rem; color: var(--ink);
+  background: var(--bs-body-bg); border: 1px solid var(--rule); border-radius: .25rem;
+}
 .ram .peaks i { flex: 1; background: var(--blue); cursor: pointer; }
 .ram .peaks i:nth-child(n+62) { background: var(--teal); }
 .ram .peaks i.chosen, .ram .peaks i:hover { background: var(--rust); outline: 1px solid var(--rust); }
