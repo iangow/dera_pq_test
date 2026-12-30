@@ -13,6 +13,7 @@ import dera_pq as dp
 import polars as pl
 from polars.testing import assert_frame_equal
 
+from bench_metrics import diagnostics
 from benchmark import inputs, measure, tidy_command
 from download_benchmark import PAIR, fetch_script, package, replay, tidy
 
@@ -41,21 +42,23 @@ def reference(folder):
 
 def trial(method, folder, root, script):
     output = folder / "financial_statements.parquet"
-    start = perf_counter()
-    if method == "tidy":
-        tidy(folder, root, script)
-        cmd = [
-            *tidy_command(folder / "statements", folder / "notes"),
-            "--cache",
-            folder / "cache",
-        ]
-    elif method == "download":
-        package(target=True, check=True)
-        cmd = ["prepare.py", "--sample", "--streaming"]
-    else:
-        cmd = ["range_scan.py", root]
-    measure([*cmd, "--output", output])
-    return output, round(perf_counter() - start, 3)
+    with diagnostics(include_thread=True) as metrics:
+        start = perf_counter()
+        if method == "tidy":
+            tidy(folder, root, script)
+            cmd = [
+                *tidy_command(folder / "statements", folder / "notes"),
+                "--cache",
+                folder / "cache",
+            ]
+        elif method == "download":
+            package(target=True, check=True)
+            cmd = ["prepare.py", "--sample", "--streaming"]
+        else:
+            cmd = ["range_scan.py", root]
+        measure([*cmd, "--output", output])
+        seconds = round(perf_counter() - start, 3)
+    return output, {"seconds": seconds, **metrics}
 
 
 def run(reps):
@@ -79,7 +82,7 @@ def run(reps):
                         PYTHON_DOTENV_DISABLED="1",
                     ),
                 ):
-                    output, seconds = trial(method, Path(tmp), root, script)
+                    output, metrics = trial(method, Path(tmp), root, script)
                     assert_frame_equal(
                         result(output), expected, check_exact=True
                     )
@@ -104,13 +107,13 @@ def run(reps):
                     {
                         "trial": i + 1,
                         "method": method,
-                        "seconds": seconds,
+                        **metrics,
                         "heads": heads,
                         "gets": gets,
                         "received": received,
                     }
                 )
-                print(i + 1, method, seconds, received, flush=True)
+                print(i + 1, method, metrics["seconds"], received, flush=True)
     print(
         f"All {len(rows)} results matched {expected.height:,} rows "
         f"and {expected.width} columns"

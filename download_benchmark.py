@@ -23,6 +23,7 @@ from dera_pq import _http
 from dera_pq._cache import read_dcf, write_dcf
 from dera_pq.download import _SOURCES
 
+from bench_metrics import diagnostics
 from fetch import FILES
 
 PAIR = {"dera": "2024q1.zip", "dera_notes": "2024q1_notes.zip"}
@@ -271,10 +272,11 @@ def trial_runs(trial, method, inputs, hashes, script, root, requests, resume):
             cases.append("cached_unchecked")
         for case in cases:
             requests.clear()
-            if method == "tidy":
-                times = tidy(target, root, script)
-            else:
-                times = package(target, case != "cached_unchecked")
+            with diagnostics(include_thread=True) as metrics:
+                if method == "tidy":
+                    times = tidy(target, root, script)
+                else:
+                    times = package(target, case != "cached_unchecked")
             network = check_requests(requests, method, case, expected)
             for d, name in PAIR.items():
                 if digest(dirs[d] / name) != hashes[d]:
@@ -285,6 +287,7 @@ def trial_runs(trial, method, inputs, hashes, script, root, requests, resume):
                 method=method,
                 case=case,
                 **network,
+                **metrics,
                 **{
                     k: round(times[k], 5)
                     for k in ("total", "transfer", "validation", "delay")

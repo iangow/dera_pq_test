@@ -14,6 +14,7 @@ from zipfile import ZipFile
 import polars as pl
 from polars.testing import assert_frame_equal
 
+from bench_metrics import diagnostics
 from benchmark import tidy_command
 from prepare import NOTES, QUARTERS
 from validate import validate
@@ -214,7 +215,9 @@ def run(folder, raw, reference, replay_root=None, batches=3):
     with server as (root, requests):
         if root:
             cmd.extend(["--root", root])
-        metrics = monitor(cmd, client)
+        with diagnostics() as counters:
+            metrics = monitor(cmd, client)
+        metrics.update(counters)
     received = size
     if not raw:
         with (folder / "individual_downloads.csv").open(newline="") as f:

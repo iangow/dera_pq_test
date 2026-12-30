@@ -14,6 +14,8 @@ import dera_pq as dp
 import polars as pl
 from polars.testing import assert_frame_equal
 
+from bench_metrics import diagnostics
+
 
 def inputs(root, from_zips):
     for dataset in ("dera", "dera_notes"):
@@ -121,7 +123,8 @@ def compare(
         j = i % len(methods)
         for name, cmd in methods[j:] + methods[:j]:
             output = root / f"{name}-{i}.parquet"
-            seconds, rss = measure([*cmd, "--output", output])
+            with diagnostics() as metrics:
+                seconds, rss = measure([*cmd, "--output", output])
             if name == "zip":
                 size = sum(
                     f.stat().st_size
@@ -139,8 +142,16 @@ def compare(
                 print(f"{name} wrote {count} tables, {size / 2**20:.1f} MiB")
             actual = pl.read_parquet(output).sort("cik", "fyear")
             assert_frame_equal(actual, expected, check_exact=True)
-            print(name, seconds, rss, flush=True)
-            results.append((i + 1, name, seconds, rss))
+            print(name, seconds, rss, metrics, flush=True)
+            results.append(
+                dict(
+                    trial=i + 1,
+                    method=name,
+                    seconds=seconds,
+                    peak_mib=rss,
+                    **metrics,
+                )
+            )
     print(
         f"Exact matches for all {expected.height:,} rows and "
         f"{expected.width} columns"
@@ -192,11 +203,16 @@ if __name__ == "__main__":
     if args.zip_to_final:
         report = "zip_to_final_timings.csv"
     with open(report, "w", newline="") as stream:
-        writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["trial", "method", "seconds", "peak_mib"])
+        writer = csv.DictWriter(
+            stream, fieldnames=results[0], lineterminator="\n"
+        )
+        writer.writeheader()
         writer.writerows(results)
-    for method in dict.fromkeys(row[1] for row in results):
-        times, peaks = zip(*[row[2:] for row in results if row[1] == method])
+    for method in dict.fromkeys(row["method"] for row in results):
+        rows = [r for r in results if r["method"] == method]
+        elapsed = median(r["seconds"] for r in rows)
+        cpu = median(r["cpu_seconds"] for r in rows)
+        peak = median(r["peak_mib"] for r in rows)
         print(
-            f"{method}: {median(times):.3f} seconds, {median(peaks):.1f} MiB"
+            f"{method}: {elapsed:.3f} s wall, {cpu:.3f} s CPU, {peak:.1f} MiB"
         )

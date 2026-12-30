@@ -30,8 +30,8 @@ def client(method, folder, root, sources, script, conn):
     ):
         raise ValueError("Expected only loopback sources")
     with patch.dict(_SOURCES, sources):
-        _, seconds = trial(method, folder, root, script)
-        conn.send(seconds)
+        _, metrics = trial(method, folder, root, script)
+        conn.send(metrics)
 
 
 def disk(folder):
@@ -110,13 +110,13 @@ def observe(method, folder, root, script):
     process.join()
     if process.exitcode:
         raise RuntimeError(f"{method} exited with {process.exitcode}")
-    seconds = receiver.recv()
+    metrics = receiver.recv()
     receiver.close()
     end = disk(folder)
     if end["logical"] > peak["logical"]:
         peak = end
     return {
-        "seconds": seconds,
+        **metrics,
         "samples": samples,
         "rss": peak_rss,
         "peak_disk": peak["logical"],
