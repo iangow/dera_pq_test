@@ -76,9 +76,28 @@ def tidy_command(statements, notes):
 
 
 def compare(
-    root, reps, from_zips, direct, streaming=False, zip_to_final=False
+    root,
+    reps,
+    from_zips,
+    direct,
+    streaming=False,
+    zip_to_final=False,
+    width=False,
+    rust=False,
 ):
-    inputs(root, from_zips or direct or streaming or zip_to_final)
+    from dera_pq import _scan
+
+    if rust and _scan._count_rows is None:
+        raise RuntimeError("Install the Rust wheel before running --rust")
+    if width and _scan._count_rows is not None:
+        raise RuntimeError("The earlier C comparison requires the pure wheel")
+    inputs(
+        root, any((from_zips, direct, streaming, zip_to_final, width, rust))
+    )
+    if width:
+        from benchmark_width import build
+
+        library = build(root)
     original = tidy_command(root / "dera", root / "dera_notes")
     warm = original + ["--cache", root / "warm"]
     # Populate the task-specific cache and fix a reference for all trials.
@@ -98,7 +117,17 @@ def compare(
             ("parquet", ["prepare.py", "--sample"]),
             ("cached", warm),
         ]
-        if zip_to_final:
+        if width:
+            methods = [
+                ("stream", ["prepare.py", "--sample", "--streaming"]),
+                ("native", ["benchmark_width.py", library]),
+            ]
+        elif rust:
+            methods = [
+                ("python", ["benchmark_rust.py", "python"]),
+                ("rust", ["benchmark_rust.py", "rust"]),
+            ]
+        elif zip_to_final:
             # Alternate which method goes first in each pair.
             methods[1:] = [
                 ("stream", ["prepare.py", "--sample", "--streaming"])
@@ -183,6 +212,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Compare Tidy Finance and streaming from the same cached ZIPs",
     )
+    mode.add_argument(
+        "--width",
+        action="store_true",
+        help="Compare two field-count checks on local ZIPs (requires cc)",
+    )
+    mode.add_argument(
+        "--rust",
+        action="store_true",
+        help="Compare the Rust wheel with its Python fallback on local ZIPs",
+    )
     args = parser.parse_args()
     if args.reps < 1:
         parser.error("--reps must be positive")
@@ -194,6 +233,8 @@ if __name__ == "__main__":
             args.direct,
             args.streaming,
             args.zip_to_final,
+            args.width,
+            args.rust,
         )
     report = "zip_timings.csv" if args.from_zips else "timings.csv"
     if args.direct:
@@ -202,6 +243,10 @@ if __name__ == "__main__":
         report = "streaming_timings.csv"
     if args.zip_to_final:
         report = "zip_to_final_timings.csv"
+    if args.width:
+        report = "width_timings.csv"
+    if args.rust:
+        report = "rust_timings.csv"
     with open(report, "w", newline="") as stream:
         writer = csv.DictWriter(
             stream, fieldnames=results[0], lineterminator="\n"
