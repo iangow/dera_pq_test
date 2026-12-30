@@ -36,15 +36,11 @@ def reference(folder):
     expected = result(output)
     if expected.n_unique(["cik", "fyear"]) != expected.height:
         raise ValueError("Duplicate firm-year in reference")
-    checked = folder / "checked.parquet"
-    measure(["prepare.py", "--sample", "--streaming", "--output", checked])
-    assert_frame_equal(result(checked), expected, check_exact=True)
     return expected
 
 
-def trial(method, folder, root, script, validate):
+def trial(method, folder, root, script):
     output = folder / "financial_statements.parquet"
-    options = [] if validate else ["--no-validate"]
     start = perf_counter()
     if method == "tidy":
         tidy(folder, root, script)
@@ -55,14 +51,14 @@ def trial(method, folder, root, script, validate):
         ]
     elif method == "download":
         package(target=True, check=True)
-        cmd = ["prepare.py", "--sample", "--streaming", *options]
+        cmd = ["prepare.py", "--sample", "--streaming"]
     else:
-        cmd = ["range_scan.py", root, *options]
+        cmd = ["range_scan.py", root]
     measure([*cmd, "--output", output])
     return output, round(perf_counter() - start, 3)
 
 
-def run(reps, validate):
+def run(reps):
     files = {d: dp.dera_cache_dir(d) / n for d, n in PAIR.items()}
     total = sum(p.stat().st_size for p in files.values())
     script = fetch_script()
@@ -83,9 +79,7 @@ def run(reps, validate):
                         PYTHON_DOTENV_DISABLED="1",
                     ),
                 ):
-                    output, seconds = trial(
-                        method, Path(tmp), root, script, validate
-                    )
+                    output, seconds = trial(method, Path(tmp), root, script)
                     assert_frame_equal(
                         result(output), expected, check_exact=True
                     )
@@ -127,19 +121,11 @@ def run(reps, validate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reps", type=int, default=3)
-    parser.add_argument(
-        "--validate",
-        action="store_true",
-        help="Repeat the streaming checks inside each timed run",
-    )
     args = parser.parse_args()
     if args.reps < 1:
         parser.error("--reps must be positive")
-    rows = run(args.reps, args.validate)
-    report = (
-        "http_checked_timings.csv" if args.validate else "http_timings.csv"
-    )
-    with open(report, "w", newline="") as stream:
+    rows = run(args.reps)
+    with open("http_timings.csv", "w", newline="") as stream:
         writer = csv.DictWriter(
             stream, fieldnames=rows[0], lineterminator="\n"
         )

@@ -55,7 +55,6 @@ def individual(folder, root, batches):
         range_scan.run(
             root,
             folder / "client" / OUTPUT,
-            True,
             manifest=expected,
             record=record,
             batches=batches,

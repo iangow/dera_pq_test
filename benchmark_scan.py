@@ -12,7 +12,7 @@ from dera_pq._scan import arrow_batches, check_header, member_name
 import prepare
 
 
-def arrow_source(archive, table, names, *, validate):
+def arrow_source(archive, table, names):
     """Single-use Polars scan of an Arrow reader for a regular SEC file."""
     inner = member_name(archive, table)
 

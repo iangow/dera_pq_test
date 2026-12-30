@@ -30,7 +30,7 @@ def client(method, folder, root, sources, script, conn):
     ):
         raise ValueError("Expected only loopback sources")
     with patch.dict(_SOURCES, sources):
-        _, seconds = trial(method, folder, root, script, validate=False)
+        _, seconds = trial(method, folder, root, script)
         conn.send(seconds)
 
 

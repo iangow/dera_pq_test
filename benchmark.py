@@ -97,15 +97,10 @@ def compare(
             ("cached", warm),
         ]
         if zip_to_final:
-            # The first checked run must match the reference before we
-            # skip validation. Six trials cover all six execution orders.
-            stream = ["prepare.py", "--sample", "--streaming"]
+            # Alternate which method goes first in each pair.
             methods[1:] = [
-                ("stream", stream),
-                ("unchecked", [*stream, "--no-validate"]),
+                ("stream", ["prepare.py", "--sample", "--streaming"])
             ]
-            if (i // 3) % 2:
-                methods[1:] = reversed(methods[1:])
         elif streaming:
             methods[1:] = [
                 ("direct", ["prepare.py", "--sample", "--from-zips"]),
@@ -175,7 +170,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--zip-to-final",
         action="store_true",
-        help="Compare Tidy Finance and both ZIP streaming validation settings",
+        help="Compare Tidy Finance and streaming from the same cached ZIPs",
     )
     args = parser.parse_args()
     if args.reps < 1:

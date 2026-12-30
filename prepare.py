@@ -34,7 +34,6 @@ def run(
     data_dir=None,
     from_zips=False,
     streaming=False,
-    validate=True,
     scan_zip=dp.scan_dera_zip,
     batches=1,
 ):
@@ -47,9 +46,7 @@ def run(
     def statement_quarter(q):
         if not from_zips:
             return statements(q, load=read)
-        with scan_zip(
-            f"{q}.zip", streaming=streaming, validate=validate
-        ) as tables:
+        with scan_zip(f"{q}.zip", streaming=streaming) as tables:
             return statements(
                 q, load=lambda table, _: tables[table], engine="streaming"
             )
@@ -63,7 +60,6 @@ def run(
             f"{period}_notes.zip",
             tables=NOTE_TABLES,
             streaming=streaming,
-            validate=validate,
         ) as tables:
             return notes_and_cover(
                 period,
@@ -154,15 +150,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Stream cached ZIP members once without temporary files",
     )
-    parser.add_argument(
-        "--no-validate",
-        action="store_false",
-        dest="validate",
-        help="Skip extra streaming checks on previously validated inputs",
-    )
     args = parser.parse_args()
-    if not args.streaming and not args.validate:
-        parser.error("--no-validate requires --streaming")
     if args.sample:
         run(
             ["2024q1"],
@@ -170,7 +158,6 @@ if __name__ == "__main__":
             args.output or Path("sample.parquet"),
             from_zips=args.from_zips,
             streaming=args.streaming,
-            validate=args.validate,
         )
     else:
         run(
@@ -179,5 +166,4 @@ if __name__ == "__main__":
             args.output or Path("financial_statements.parquet"),
             from_zips=args.from_zips,
             streaming=args.streaming,
-            validate=args.validate,
         )

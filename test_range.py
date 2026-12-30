@@ -5,7 +5,7 @@ import unittest
 from collections import Counter
 
 from dera_pq._notes import NoteMember
-from dera_pq._scan import arrow_batches
+from dera_pq._scan import _parse_block
 from dera_pq._tables import NOTES_SPECS
 
 
@@ -29,8 +29,9 @@ class TestNotes(unittest.TestCase):
         source = NoteMember(raw, counts)
         lines = []
         while block := source.read(8):
-            with arrow_batches(io.BytesIO(block), names, True) as reader:
-                lines.extend(reader.read_all()["value"].to_pylist())
+            # Width errors now trigger a retry when the block is parsed.
+            data = _parse_block(block, names, None, repair=source.repair)
+            lines.extend(data["value"].to_list())
         self.assertEqual(lines, ['"LIBOR', "next", "a b", 'two "words"'])
         self.assertEqual(counts, Counter(quotes=1, tabs=1))
 
@@ -42,10 +43,8 @@ class TestNotes(unittest.TestCase):
         raw.name = "num.tsv"
         counts = Counter()
         block = NoteMember(raw, counts).read(4)
-        with arrow_batches(io.BytesIO(block), names, True) as reader:
-            self.assertEqual(
-                reader.read_all()["footnote"].to_pylist(), ['"stray']
-            )
+        data = _parse_block(block, names, None)
+        self.assertEqual(data["footnote"].to_list(), ['"stray'])
         self.assertEqual(counts, Counter(quotes=1))
 
 
