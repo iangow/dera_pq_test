@@ -57,7 +57,10 @@ isolate the effect of the Rust helper.
 
 ## Reproduce the comparison
 
-The book is a client of the adjacent `dera_pq/python` checkout.
+Clone [`dera_pq_test`](https://github.com/iangow/dera_pq_test) and
+[`dera_pq`](https://github.com/iangow/dera_pq) into the same parent directory.
+The benchmark scripts in `dera_pq_test` use the Python package in
+`../dera_pq/python`.
 From `dera_pq_test`, use `uv sync --locked` and set `RAW_DATA_DIR` to the
 shared ZIP cache in `.env`. The initial `fetch.py --benchmark` command uses
 `SEC_USER_AGENT` to obtain any missing inputs. The benchmark commands
